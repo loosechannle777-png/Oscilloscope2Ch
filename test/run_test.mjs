@@ -1,4 +1,4 @@
-// Headless test: serve the folder on localhost, open a page in Chrome with a WAV file
+﻿// Headless test: serve the folder on localhost, open a page in Chrome with a WAV file
 // as fake microphone, wait, read measurements and take a screenshot.
 // usage: node run_test.mjs <page path relative to Oscilloscope2Ch> <wav> <out.png> [waitMs] [clickStart]
 import http from 'node:http';
@@ -37,7 +37,7 @@ const send = (method, params = {}) => new Promise(r => { const i = ++id; pend.se
 
 await send('Emulation.setDeviceMetricsOverride', {width: 1180, height: 820, deviceScaleFactor: 2, mobile: false});
 await send('Page.enable'); await send('Runtime.enable');
-await send('Page.navigate', {url: page.startsWith('file:') ? page : `http://127.0.0.1:${port}/${page}`});
+await send('Page.navigate', {url: /^(file|https?):/.test(page) ? page : `http://127.0.0.1:${port}/${page}`});
 await sleep(1200);
 if (clickStart === '1') await send('Runtime.evaluate', {expression: "document.getElementById('btnStart').click()"});
 await sleep(+waitMs);
