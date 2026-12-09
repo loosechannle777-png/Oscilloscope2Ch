@@ -398,7 +398,7 @@ function acquire(){
     for (let k = 0; k < len; k++) o[k] = r[(start + k) & RM] - dcc;
   }
   Object.assign(snap, {start, t0, W, pre, fs, tdiv:S.tdiv});
-  if (singleArmed && found >= 0){ singleArmed = false; running = false; trigState = 'STOP (single)'; updateRunUI(); }
+  if (singleArmed && found >= 0){ measure(); singleArmed = false; running = false; renderMeas(); trigState = 'STOP (single)'; updateRunUI(); }
 }
 
 /* ---------------- reconstruction ---------------- */
@@ -686,9 +686,9 @@ function renderMeas(){
     tds[6].textContent = isFinite(m.dbfs) ? m.dbfs.toFixed(1) : '-∞';
     tds[7].innerHTML = m.clip ? '<span style="color:#ff5566;font-weight:700">CLIP!</span>' : '';
   }
-  $('phase').textContent = isFinite(meas.phase)
+  $('phase').textContent = (running ? '' : '⏸ HOLD · ') + (isFinite(meas.phase)
     ? `เฟส CH2 − CH1: ${meas.phase.toFixed(2)}°  (Δt = ${fmtEng(meas.dt,'s',4)}, ที่ ${fmtNum(meas.fref,'Hz',5)})  ${meas.phase > 0 ? '→ CH2 นำหน้า' : meas.phase < 0 ? '→ CH2 ตามหลัง' : ''}`
-    : 'เฟส CH2 − CH1: — (ต้องมีสัญญาณทั้งสองช่อง)';
+    : 'เฟส CH2 − CH1: — (ต้องมีสัญญาณทั้งสองช่อง)');
 }
 
 /* ---------------- auto set ---------------- */
@@ -805,7 +805,10 @@ $('dev1').onchange = e => { S.dev1 = e.target.value; save(); if (ac) startAudio(
 $('dev2').onchange = e => { S.dev2 = e.target.value; save(); if (ac) startAudio(); };
 $('rate').onchange = e => { S.rate = e.target.value; save(); if (ac) startAudio(); };
 $('btnConn').onclick = () => { if (ac) stopAudio(); else startAudio(); };
-$('btnRun').onclick = () => { running = !running; singleArmed = false; updateRunUI(); };
+$('btnRun').onclick = () => {
+  if (running) measure();            // final reading at the moment of STOP, then hold
+  running = !running; singleArmed = false; updateRunUI(); renderMeas();
+};
 $('btnSingle').onclick = () => { running = true; singleArmed = true; snap = null; updateRunUI(); };
 $('btnAuto').onclick = autoSet;
 $('tdiv').onchange = e => { S.tdiv = TDIVS[+e.target.value]; save(); };
@@ -883,7 +886,7 @@ document.addEventListener('pointerdown', () => { if (ac && ac.state !== 'running
 let lastMeasT = 0, lastStatT = 0;
 function loop(t){
   acquire();
-  if (t - lastMeasT > 200){ lastMeasT = t; measure(); }
+  if (running && t - lastMeasT > 200){ lastMeasT = t; measure(); }   // STOP = hold the numbers too
   if (t - lastStatT > 250){ lastStatT = t; updateStatus(); }
   draw();
   requestAnimationFrame(loop);

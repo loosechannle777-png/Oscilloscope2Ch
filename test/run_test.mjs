@@ -41,8 +41,8 @@ await send('Page.navigate', {url: /^(file|https?):/.test(page) ? page : `http://
 await sleep(1200);
 if (clickStart === '1') await send('Runtime.evaluate', {expression: "document.getElementById('btnStart').click()"});
 await sleep(+waitMs);
-if (evalExpr) await send('Runtime.evaluate', {expression: evalExpr});
-const r = await send('Runtime.evaluate', {expression: "JSON.stringify(window.__scope ? {fs:__scope.fs, inCh:__scope.inChannels, trig:__scope.trig, meas:__scope.meas} : null)", returnByValue: true});
+if (evalExpr) await send('Runtime.evaluate', {expression: evalExpr, awaitPromise: true});
+const r = await send('Runtime.evaluate', {expression: "JSON.stringify(window.__scope ? {fs:__scope.fs, inCh:__scope.inChannels, trig:__scope.trig, meas:__scope.meas, test:window.__testOut} : null)", returnByValue: true});
 console.log(r.result.result.value);
 const shot = await send('Page.captureScreenshot', {format: 'png'});
 fs.writeFileSync(outPng, Buffer.from(shot.result.data, 'base64'));
