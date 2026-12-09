@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0d1110">
+<title>Web Oscilloscope 2CH (Hi-Res)</title>
+<style>
+  :root{
+    --bg:#0d1110; --panel:#161c1a; --panel2:#1d2522; --line:#2a3531; --text:#dfe8e3; --muted:#8a9a93;
+    --ch1:#39ff7a; --ch2:#33c6ff; --warn:#ffcc33; --bad:#ff5566; --accent:#3d8bfd;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,"Segoe UI","Noto Sans Thai",Tahoma,sans-serif;font-size:14px;
+    -webkit-tap-highlight-color:transparent}
+  header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line)}
+  header h1{font-size:15px;margin:0;letter-spacing:.5px;text-transform:uppercase}
+  .chip{font:12px ui-monospace,Menlo,Consolas,monospace;padding:3px 8px;border-radius:999px;background:var(--panel2);color:var(--muted);white-space:nowrap}
+  .chip.ok{color:#9fffc4}.chip.warn{color:var(--warn)}.chip.bad{color:var(--bad)}
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:12px;padding:12px;align-items:start}
+  @media (max-width:980px){.layout{grid-template-columns:1fr}}
+  .screen{position:relative;width:100%;aspect-ratio:5/4;max-height:calc(100vh - 210px);margin:0 auto;
+    background:#020a05;border:2px solid #34403b;border-radius:10px;overflow:hidden;
+    box-shadow:inset 0 0 30px rgba(0,255,90,.08)}
+  @media (max-width:980px){.screen{max-height:none}}
+  canvas{display:block;width:100%;height:100%;touch-action:none}
+  .meas{margin-top:10px;overflow-x:auto}
+  table{border-collapse:collapse;width:100%;font:13px ui-monospace,Menlo,Consolas,monospace}
+  th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--muted);font-weight:600}
+  tr.c1 td:first-child{color:var(--ch1)} tr.c2 td:first-child{color:var(--ch2)}
+  .phase{margin-top:6px;font:13px ui-monospace,Menlo,Consolas,monospace;color:#ffd98a}
+  aside{display:flex;flex-direction:column;gap:10px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px}
+  .card h3{margin:0 0 8px;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:8px}
+  .card.c1{border-left:3px solid var(--ch1)} .card.c2{border-left:3px solid var(--ch2)}
+  .row{display:flex;align-items:center;gap:8px;margin:6px 0;flex-wrap:wrap}
+  .row label{min-width:92px;color:var(--muted);font-size:13px}
+  .row .grow{flex:1;min-width:0}
+  select,input[type=number],input[type=text]{background:#0f1513;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:7px 8px;font-size:14px;max-width:100%}
+  select.grow{width:100%}
+  input[type=range]{flex:1;min-width:100px;accent-color:var(--accent);height:28px}
+  input[type=number]{width:92px}
+  .val{font:12px ui-monospace,Menlo,Consolas,monospace;min-width:70px;text-align:right;color:#cfe}
+  button{border:0;border-radius:8px;padding:10px 12px;font-weight:700;font-size:13px;color:#fff;background:#38433f;cursor:pointer;min-height:40px}
+  button:active{transform:scale(.98)} button:disabled{opacity:.45}
+  .btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:6px}
+  #btnConn{background:#1f8f4e} #btnConn.on{background:#b8323f}
+  #btnRun.stop{background:#b8323f} #btnRun{background:#1f8f4e}
+  #btnSingle{background:#7a5cc7} #btnAuto{background:#c27a14}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{border-radius:0;background:#1a211f;min-height:34px;padding:6px 12px;font-weight:600;color:var(--muted)}
+  .seg button.on{background:#2f5d8a;color:#fff}
+  .toggle{display:inline-flex;align-items:center;gap:6px;color:var(--text);font-size:13px}
+  .toggle input{width:20px;height:20px;accent-color:var(--accent)}
+  .note{font-size:12px;color:var(--muted);line-height:1.5}
+  .note b{color:var(--text)}
+  .warnbox{font-size:12.5px;line-height:1.5;color:#ffe7a3;background:#3a2f12;border:1px solid #6b5520;border-radius:8px;padding:8px;margin-top:6px}
+  .refs{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+  .ref{font:11px ui-monospace,monospace;color:#000;padding:2px 6px;border-radius:4px;font-weight:700}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>Web Oscilloscope · 2CH Hi-Res</h1>
+  <span class="chip" id="chipState">ยังไม่เชื่อมต่อ</span>
+  <span class="chip" id="chipRate">— kHz</span>
+  <span class="chip" id="chipCh">— ch</span>
+  <span class="chip" id="chipTrig">—</span>
+</header>
+
+<div class="layout">
+  <section>
+    <div class="screen" id="screen"><canvas id="cv"></canvas></div>
+    <div class="meas">
+      <table>
+        <thead><tr><th></th><th>ความถี่</th><th>คาบ</th><th>Vpp</th><th>Vrms (AC)</th><th>ค่าเฉลี่ย</th><th>Peak dBFS</th><th></th></tr></thead>
+        <tbody>
+          <tr class="c1" id="m1"><td>CH1</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td></td></tr>
+          <tr class="c2" id="m2"><td>CH2</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td></td></tr>
+        </tbody>
+      </table>
+      <div class="phase" id="phase">เฟส CH2 − CH1: —</div>
+      <div class="warnbox hidden" id="monoWarn"></div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card">
+      <h3>อินพุต</h3>
+      <div class="row"><label>แหล่งสัญญาณ</label>
+        <select id="mode" class="grow">
+          <option value="stereo">อุปกรณ์เดียว 2 ช่อง (L→CH1, R→CH2)</option>
+          <option value="dual">ไมค์ 2 ตัวแยกกัน (CH1, CH2)</option>
+          <option value="gen">สัญญาณทดสอบภายใน (Generator)</option>
+        </select></div>
+      <div class="row" id="rowDev1"><label id="lblDev1">อุปกรณ์</label><select id="dev1" class="grow"><option value="">ค่าเริ่มต้นของระบบ</option></select></div>
+      <div class="row" id="rowDev2"><label>อุปกรณ์ CH2</label><select id="dev2" class="grow"><option value="">ค่าเริ่มต้นของระบบ</option></select></div>
+      <div class="row"><label>Sample rate</label>
+        <select id="rate" class="grow">
+          <option value="auto">อัตโนมัติ (ตามอุปกรณ์)</option>
+          <option value="44100">44.1 kHz</option><option value="48000">48 kHz</option><option value="96000">96 kHz</option>
+        </select></div>
+      <div class="btns"><button id="btnConn">▶ เชื่อมต่อ</button></div>
+      <div class="note" id="inInfo" style="margin-top:6px"></div>
+    </div>
+
+    <div class="card">
+      <h3>ควบคุม</h3>
+      <div class="btns">
+        <button id="btnRun">RUN</button>
+        <button id="btnSingle">SINGLE</button>
+        <button id="btnAuto">AUTO SET</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>เวลา &amp; ทริกเกอร์</h3>
+      <div class="row"><label>Time/div</label>
+        <button id="tdDn" style="min-height:34px;padding:4px 12px">−</button>
+        <select id="tdiv" class="grow"></select>
+        <button id="tdUp" style="min-height:34px;padding:4px 12px">+</button></div>
+      <div class="row"><label>ตำแหน่งทริก</label><input type="range" id="tpos" min="0" max="1" step="0.01"><span class="val" id="tposV"></span></div>
+      <div class="row"><label>โหมด</label>
+        <span class="seg" id="tmode"><button data-v="auto">AUTO</button><button data-v="normal">NORMAL</button></span></div>
+      <div class="row"><label>แหล่งทริก</label>
+        <span class="seg" id="tsrc"><button data-v="0">CH1</button><button data-v="1">CH2</button></span>
+        <span class="seg" id="tslope"><button data-v="1">↑ ขาขึ้น</button><button data-v="-1">↓ ขาลง</button></span></div>
+      <div class="row"><label>ระดับ (div)</label><input type="range" id="tlev" min="-4" max="4" step="0.05"><span class="val" id="tlevV"></span></div>
+    </div>
+
+    <div class="card c1" id="card0"></div>
+    <div class="card c2" id="card1"></div>
+
+    <div class="card">
+      <h3>การแสดงผล</h3>
+      <div class="row"><label>เส้นระหว่างจุด</label>
+        <select id="interp" class="grow">
+          <option value="sinc">sin(x)/x (เหมือนสโคปจริง, เรียบ)</option>
+          <option value="linear">ต่อจุดเป็นเส้นตรง</option>
+        </select></div>
+      <div class="row">
+        <span class="toggle"><input type="checkbox" id="dots">แสดงจุด sample</span>
+        <span class="toggle"><input type="checkbox" id="xy">โหมด XY</span>
+      </div>
+      <div class="row"><span class="toggle"><input type="checkbox" id="q8">จำลองความละเอียด 8 บิตแบบโปรแกรมเดิม</span></div>
+    </div>
+
+    <div class="card" id="genCard">
+      <h3>สัญญาณทดสอบ (Generator)</h3>
+      <div class="row"><label>รูปคลื่น</label>
+        <select id="gType" class="grow"><option value="sine">Sine</option><option value="square">Square</option><option value="triangle">Triangle</option><option value="sawtooth">Sawtooth</option></select></div>
+      <div class="row"><label>ความถี่ (Hz)</label><input type="number" id="gF" min="1" max="20000" step="1"></div>
+      <div class="row"><label>แอมป์ CH1</label><input type="range" id="gA1" min="0" max="1" step="0.01"><span class="val" id="gA1V"></span></div>
+      <div class="row"><label>แอมป์ CH2</label><input type="range" id="gA2" min="0" max="1" step="0.01"><span class="val" id="gA2V"></span></div>
+      <div class="row"><label>เฟส CH2 (°)</label><input type="range" id="gPh" min="-180" max="180" step="1"><span class="val" id="gPhV"></span></div>
+      <div class="row"><label>สัญญาณรบกวน</label><input type="range" id="gN" min="0" max="0.2" step="0.005"><span class="val" id="gNV"></span></div>
+      <div class="row"><span class="toggle"><input type="checkbox" id="gOut">ส่งออกลำโพง/หูฟังด้วย (ใช้ทดสอบแบบ loopback)</span></div>
+      <div class="note">ใช้ตรวจว่าจอแสดงคลื่นถูกต้อง โดยไม่ต้องมีฮาร์ดแวร์ ถ้าเลือกส่งออกลำโพง สามารถต่อสายจากช่องหูฟังกลับเข้าช่อง Line-in เพื่อทดสอบทั้งระบบได้</div>
+    </div>
+
+    <div class="card">
+      <h3>บันทึก</h3>
+      <div class="btns">
+        <button id="btnRef">+ เก็บกราฟซ้อน (REF)</button>
+        <button id="btnRefClr">ล้าง REF</button>
+        <button id="btnPng">บันทึก PNG</button>
+        <button id="btnCsv">บันทึก CSV</button>
+      </div>
+      <div class="refs" id="refs"></div>
+    </div>
+  </aside>
+</div>
+
+<script>
+'use strict';
+/* =====================================================================
+   Web Oscilloscope 2CH — Hi-Res
+   - Captures audio as 32-bit float (the old version used 8-bit bytes → stair steps)
+   - Both channels go through one AudioWorklet, so CH1/CH2 stay sample-aligned
+   - sin(x)/x reconstruction between samples, sub-sample trigger interpolation
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const TDIVS = [10e-6,20e-6,50e-6,100e-6,200e-6,500e-6,1e-3,2e-3,5e-3,10e-3,20e-3,50e-3,100e-3,200e-3,500e-3];
+const VDIVS = [2,1,0.5,0.2,0.1,0.05,0.02,0.01,0.005,0.002,0.001,0.0005];
+const CHCOL = ['#39ff7a','#33c6ff'];
+const REFCOL = ['#ff4f7b','#ffd23f','#c77dff','#ff9f43','#ffffff','#ff66b2'];
+const LANCZOS_A = 8;                 // sinc taps on each side
+const RB = 1 << 20, RM = RB - 1;     // ring buffer (≈21 s at 48 kHz)
+
+/* ---------------- settings (saved in localStorage) ---------------- */
+const DEFAULTS = {
+  mode:'stereo', dev1:'', dev2:'', rate:'auto',
+  tdiv:1e-3, trigPos:0.1, trigMode:'auto', trigSrc:0, trigSlope:1, trigLevelDiv:0,
+  ch:[{on:true,vdiv:0.1,off:0,coup:'ac',inv:false,cal:''},{on:true,vdiv:0.1,off:0,coup:'ac',inv:false,cal:''}],
+  interp:'sinc', dots:false, xy:false, q8:false,
+  gen:{type:'sine',f:1000,a1:0.5,a2:0.35,ph:90,noise:0,out:false}
+};
+let S;
+try { S = Object.assign(structuredClone(DEFAULTS), JSON.parse(localStorage.getItem('webscope2') || '{}')); }
+catch(e){ S = structuredClone(DEFAULTS); }
+S.gen = Object.assign(structuredClone(DEFAULTS.gen), S.gen||{});
+S.ch = [0,1].map(i => Object.assign(structuredClone(DEFAULTS.ch[i]), (S.ch||[])[i]||{}));
+const qs = new URLSearchParams(location.search);
+if (qs.get('src')) S.mode = qs.get('src');
+let saveT = 0;
+function save(){ clearTimeout(saveT); saveT = setTimeout(()=>{ try{localStorage.setItem('webscope2',JSON.stringify(S));}catch(e){} },300); }
+
+/* ---------------- runtime state ---------------- */
+let ac = null, tap = null, sinkG = null, streams = [], genN = null, srcNodes = [];
+const ring = [new Float32Array(RB), new Float32Array(RB)];
+let wpos = 0, inChannels = 0, trackInfo = [];
+let running = true, singleArmed = false;
+let snap = null, trigState = '—', lastTrigTime = 0;
+const dcEst = [0,0], rmsEst = [0,0];
+let meas = null, refs = [];
+let rxCount = 0, rxRate = 0, rxT = performance.now();
+
+/* ---------------- audio capture ---------------- */
+const WORKLET_SRC = `
+class ScopeTap extends AudioWorkletProcessor{
+  constructor(){ super(); this.B=1024; this.n=0; this.l=new Float32Array(this.B); this.r=new Float32Array(this.B); }
+  process(inputs){
+    const inp=inputs[0];
+    if(inp && inp.length){
+      const a=inp[0], b=inp.length>1?inp[1]:null, len=a.length;
+      for(let i=0;i<len;i++){
+        this.l[this.n]=a[i]; this.r[this.n]=b?b[i]:0; this.n++;
+        if(this.n===this.B){
+          this.port.postMessage({l:this.l,r:this.r,ch:inp.length},[this.l.buffer,this.r.buffer]);
+          this.l=new Float32Array(this.B); this.r=new Float32Array(this.B); this.n=0;
+        }
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('scope-tap', ScopeTap);`;
+
+function onBlock(l, r, ch){
+  const n = l.length, p = wpos & RM;
+  if (p + n <= RB){ ring[0].set(l,p); ring[1].set(r,p); }
+  else { const k = RB - p; ring[0].set(l.subarray(0,k),p); ring[0].set(l.subarray(k),0); ring[1].set(r.subarray(0,k),p); ring[1].set(r.subarray(k),0); }
+  wpos += n; inChannels = ch; rxCount += n;
+}
+
+function getMic(deviceId){
+  const a = { channelCount:{ideal:2}, echoCancellation:false, noiseSuppression:false, autoGainControl:false };
+  if (deviceId) a.deviceId = {exact:deviceId};
+  if (S.rate !== 'auto') a.sampleRate = {ideal:+S.rate};
+  return navigator.mediaDevices.getUserMedia({audio:a, video:false});
+}
+
+function stopAudio(){
+  streams.forEach(s => s.getTracks().forEach(t => t.stop()));
+  streams = []; srcNodes = []; genN = null;
+  if (tap && tap.port) tap.port.onmessage = null;
+  if (ac) { try{ ac.close(); }catch(e){} }
+  ac = null; tap = null; inChannels = 0; trackInfo = [];
+  updateConnUI();
+}
+
+async function startAudio(){
+  stopAudio();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  try { ac = S.rate === 'auto' ? new AC({latencyHint:'interactive'}) : new AC({latencyHint:'interactive', sampleRate:+S.rate}); }
+  catch(e){ ac = new AC(); }
+  ac.resume();                         // must happen inside the tap/click (iOS)
+  wpos = 0; snap = null; meas = null;
+  try {
+    let src;
+    if (S.mode === 'gen') src = buildGen();
+    else {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+        throw new Error('เบราว์เซอร์ไม่อนุญาตไมค์ — ต้องเปิดผ่าน https:// หรือ http://localhost');
+      const s1 = await getMic(S.dev1); streams.push(s1);
+      const n1 = ac.createMediaStreamSource(s1); srcNodes.push(n1);
+      if (S.mode === 'dual'){
+        const s2 = await getMic(S.dev2); streams.push(s2);
+        const n2 = ac.createMediaStreamSource(s2); srcNodes.push(n2);
+        const sp1 = ac.createChannelSplitter(2), sp2 = ac.createChannelSplitter(2), m = ac.createChannelMerger(2);
+        n1.connect(sp1); n2.connect(sp2); sp1.connect(m,0,0); sp2.connect(m,0,1);
+        src = m;
+      } else src = n1;
+      trackInfo = streams.map(s => { const t = s.getAudioTracks()[0]; const st = t.getSettings ? t.getSettings() : {}; return {label:t.label, ch:st.channelCount, sr:st.sampleRate}; });
+    }
+    sinkG = ac.createGain(); sinkG.gain.value = 0; sinkG.connect(ac.destination);
+    // AudioWorklet: blob URL (works on https/localhost); data URL as 2nd try; ScriptProcessor if both fail
+    // (opening the file directly as file:// gives origin "null" and the blob load fails)
+    let wl = false;
+    if (ac.audioWorklet && window.AudioWorkletNode){
+      const urls = [URL.createObjectURL(new Blob([WORKLET_SRC],{type:'application/javascript'})),
+                    'data:application/javascript;charset=utf-8,' + encodeURIComponent(WORKLET_SRC)];
+      for (const u of urls){ try { await ac.audioWorklet.addModule(u); wl = true; break; } catch(e){ console.warn('worklet load failed', u.slice(0,30), e); } }
+    }
+    if (wl){
+      tap = new AudioWorkletNode(ac,'scope-tap',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],
+                                                 channelCount:2,channelCountMode:'max',channelInterpretation:'discrete'});
+      tap.port.onmessage = e => onBlock(e.data.l, e.data.r, e.data.ch);
+    } else {                            // file:// or old browsers
+      tap = ac.createScriptProcessor(2048, 2, 1);
+      tap.channelInterpretation = 'discrete';
+      tap.onaudioprocess = e => { const b = e.inputBuffer; onBlock(b.getChannelData(0).slice(), b.numberOfChannels>1 ? b.getChannelData(1).slice() : new Float32Array(b.length), b.numberOfChannels); };
+    }
+    src.connect(tap); tap.connect(sinkG);
+    running = true; singleArmed = false;
+    await listDevices();
+  } catch(err){
+    stopAudio();
+    alert('เริ่มไม่ได้: ' + (err && err.message ? err.message : err));
+  }
+  updateConnUI(); updateRunUI();
+}
+
+/* ---------------- internal test generator ---------------- */
+function buildGen(){
+  const g = S.gen, m = ac.createChannelMerger(2);
+  const osc = ac.createOscillator();
+  const ga = ac.createGain(), gb = ac.createGain(), dl = ac.createDelay(2), ng = ac.createGain(), out = ac.createGain();
+  osc.connect(ga); ga.connect(m,0,0);
+  osc.connect(dl); dl.connect(gb); gb.connect(m,0,1);
+  // white noise, independent on each channel
+  const nb = ac.createBuffer(2, ac.sampleRate*2, ac.sampleRate);
+  for (let c=0;c<2;c++){ const d = nb.getChannelData(c); for (let i=0;i<d.length;i++) d[i] = Math.random()*2-1; }
+  const ns = ac.createBufferSource(); ns.buffer = nb; ns.loop = true;
+  const nsp = ac.createChannelSplitter(2), ng2 = ac.createGain();
+  ns.connect(nsp); nsp.connect(ng,0); nsp.connect(ng2,1); ng.connect(m,0,0); ng2.connect(m,0,1);
+  m.connect(out); out.connect(ac.destination);
+  genN = {osc,ga,gb,dl,ng,ng2,out};
+  applyGen(true);
+  osc.start(); ns.start();
+  return m;
+}
+function applyGen(now){
+  if (!genN || !ac) return;
+  const g = S.gen, t = ac.currentTime, tc = now ? 0.001 : 0.02;
+  genN.osc.type = g.type;
+  genN.osc.frequency.setTargetAtTime(g.f, t, tc);
+  genN.ga.gain.setTargetAtTime(g.a1, t, tc);
+  genN.gb.gain.setTargetAtTime(g.a2, t, tc);
+  // CH2 = CH1 delayed so that it LEADS by ph degrees
+  genN.dl.delayTime.setValueAtTime((((-g.ph % 360) + 360) % 360) / 360 / g.f, t);
+  genN.ng.gain.setTargetAtTime(g.noise, t, tc);
+  genN.ng2.gain.setTargetAtTime(g.noise, t, tc);
+  genN.out.gain.setTargetAtTime(g.out ? 1 : 0, t, tc);
+}
+
+async function listDevices(){
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput');
+  for (const [id, key] of [['dev1','dev1'],['dev2','dev2']]){
+    const sel = $(id);
+    sel.innerHTML = '<option value="">ค่าเริ่มต้นของระบบ</option>' +
+      devs.filter(d => d.deviceId && d.deviceId !== 'default').map((d,i) => `<option value="${d.deviceId}">${(d.label||('ไมค์ '+(i+1))).replace(/</g,'&lt;')}</option>`).join('');
+    sel.value = S[key]; if (sel.value !== S[key]) sel.value = '';
+  }
+}
+
+/* ---------------- acquisition: trigger + snapshot ---------------- */
+function chGain(c){ const ch = S.ch[c]; const cal = parseFloat(ch.cal); return (ch.inv ? -1 : 1) * (cal > 0 ? cal : 1); }
+function unitOf(c){ return parseFloat(S.ch[c].cal) > 0 ? 'V' : 'FS'; }
+
+function acquire(){
+  if (!ac || !running) return;
+  const fs = ac.sampleRate, W = S.tdiv * 10 * fs, pre = S.trigPos * W, post = W - pre, pad = LANCZOS_A + 3;
+  const E = wpos;
+  if (E < W + 2*pad + 8) { trigState = 'กำลังเก็บข้อมูล'; return; }
+  const src = S.trigSrc, ch = S.ch[src], g = chGain(src), dc = ch.coup === 'ac' ? dcEst[src] : 0;
+  const L = S.trigLevelDiv * ch.vdiv, slope = S.trigSlope, Ls = L * slope;
+  const hd = Math.max(0.05 * ch.vdiv, 0.25 * rmsEst[src] * Math.abs(g));
+  const hi = Math.floor(E - post - pad - 2);
+  const span = Math.min(Math.max(2*W, 0.1*fs), RB/4) | 0;
+  const lo = Math.max(hi - span, E - RB + Math.ceil(pre) + pad + 2, 1);
+  const d = ring[src];
+  let armed = false, found = -1, vp = (d[(lo-1) & RM] - dc) * g * slope;
+  for (let i = lo; i <= hi; i++){
+    const v = (d[i & RM] - dc) * g * slope;
+    if (v < Ls - hd) armed = true;
+    else if (armed && v >= Ls && vp < Ls){ found = i - 1 + (Ls - vp) / (v - vp); armed = false; }
+    vp = v;
+  }
+  const now = performance.now();
+  let t0;
+  if (found >= 0){ t0 = found; trigState = "TRIG'D"; lastTrigTime = now; }
+  else if (S.trigMode === 'auto' && !singleArmed){
+    if (now - lastTrigTime < 200 && snap) { trigState = "TRIG'D"; return; }   // brief miss: keep last
+    t0 = hi; trigState = 'AUTO (ไม่ทริก)';
+  } else { trigState = 'WAIT'; return; }
+
+  const start = Math.floor(t0 - pre) - pad, len = Math.ceil(W) + 2*pad + 2;
+  if (!snap || snap.d[0].length !== len) snap = {d:[new Float32Array(len), new Float32Array(len)]};
+  for (let c = 0; c < 2; c++){
+    const r = ring[c], o = snap.d[c], dcc = S.ch[c].coup === 'ac' ? dcEst[c] : 0;
+    for (let k = 0; k < len; k++) o[k] = r[(start + k) & RM] - dcc;
+  }
+  Object.assign(snap, {start, t0, W, pre, fs, tdiv:S.tdiv});
+  if (singleArmed && found >= 0){ singleArmed = false; running = false; trigState = 'STOP (single)'; updateRunUI(); }
+}
+
+/* ---------------- reconstruction ---------------- */
+function sincAt(d, u){
+  const i0 = Math.floor(u), A = LANCZOS_A;
+  let s = 0, ws = 0;
+  for (let k = i0 - A + 1; k <= i0 + A; k++){
+    if (k < 0 || k >= d.length) continue;
+    const x = u - k; let w;
+    if (Math.abs(x) < 1e-9) w = 1;
+    else { const px = Math.PI * x; w = (Math.sin(px) / px) * (Math.sin(px / A) / (px / A)); }
+    s += d[k] * w; ws += w;
+  }
+  return ws ? s / ws : 0;
+}
+function q8(v){ return Math.round(v * 128) / 128; }   // emulate old getByteTimeDomainData
+
+/* ---------------- drawing ---------------- */
+const cv = $('cv'), ctx = cv.getContext('2d');
+let DPR = 1;
+function resize(){
+  const r = cv.getBoundingClientRect();
+  DPR = Math.min(window.devicePixelRatio || 1, 2.5);
+  const w = Math.max(200, Math.round(r.width * DPR)), h = Math.max(160, Math.round(r.height * DPR));
+  if (cv.width !== w || cv.height !== h){ cv.width = w; cv.height = h; }
+}
+new ResizeObserver(resize).observe(cv);
+
+function drawGrid(){
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = '#020a05'; ctx.fillRect(0,0,W,H);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(80,255,140,0.13)';
+  ctx.beginPath();
+  for (let i = 1; i < 10; i++){ const x = Math.round(i*W/10)+0.5; ctx.moveTo(x,0); ctx.lineTo(x,H); }
+  for (let j = 1; j < 8; j++){ const y = Math.round(j*H/8)+0.5; ctx.moveTo(0,y); ctx.lineTo(W,y); }
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(80,255,140,0.35)';
+  ctx.beginPath();
+  const cx = Math.round(W/2)+0.5, cy = Math.round(H/2)+0.5;
+  ctx.moveTo(cx,0); ctx.lineTo(cx,H); ctx.moveTo(0,cy); ctx.lineTo(W,cy);
+  const tk = 5*DPR;
+  for (let i = 0; i <= 50; i++){ const x = Math.round(i*W/50)+0.5; ctx.moveTo(x,cy-tk); ctx.lineTo(x,cy+tk); }
+  for (let j = 0; j <= 40; j++){ const y = Math.round(j*H/40)+0.5; ctx.moveTo(cx-tk,y); ctx.lineTo(cx+tk,y); }
+  ctx.stroke();
+}
+
+// value (display units) of channel c at screen column px (0..W), from the snapshot
+function valueAt(c, px, pw){
+  const d = snap.d[c], g = chGain(c);
+  const u = snap.t0 - snap.pre - snap.start + px * snap.W / pw;
+  let v;
+  if (snap.W / pw > 1) v = d[Math.min(d.length-1, Math.max(0, Math.round(u)))];
+  else if (S.interp === 'sinc') v = sincAt(d, u);
+  else { const k = Math.floor(u), f = u - k; v = d[k]*(1-f) + d[k+1]*f; }
+  return v * g;
+}
+
+function drawChannel(c){
+  const ch = S.ch[c]; if (!ch.on || !snap) return;
+  const pw = cv.width, ph = cv.height, divH = ph/8, cy = ph/2;
+  const g = chGain(c), d = snap.d[c], Q = S.q8;
+  const yOf = v => { const y = cy - (v * g / ch.vdiv + ch.off) * divH; return y < -ph ? -ph : y > 2*ph ? 2*ph : y; };
+  const tL = snap.t0 - snap.pre - snap.start, spp = snap.W / pw;
+  ctx.save();
+  ctx.strokeStyle = CHCOL[c]; ctx.lineWidth = 1.6 * DPR; ctx.lineJoin = 'round';
+  ctx.shadowColor = CHCOL[c]; ctx.shadowBlur = 4 * DPR;
+  ctx.beginPath();
+  if (spp > 1){
+    // many samples per pixel: draw min/max envelope per column (no aliasing)
+    for (let px = 0; px < pw; px++){
+      const a = Math.floor(tL + px*spp), b = Math.max(a+1, Math.floor(tL + (px+1)*spp));
+      let lo = Infinity, hi = -Infinity;
+      for (let k = a; k < b; k++){ let v = d[k]; if (Q) v = q8(v); if (v < lo) lo = v; if (v > hi) hi = v; }
+      if (g < 0){ const t = lo; lo = hi; hi = t; }
+      if (px === 0) ctx.moveTo(px, yOf(hi)); else ctx.lineTo(px, yOf(hi));
+      ctx.lineTo(px, yOf(lo));
+    }
+  } else if (S.interp === 'sinc' && !Q){
+    const step = 1;
+    for (let px = 0; px <= pw; px += step){
+      const y = yOf(sincAt(d, tL + px*spp));
+      if (px === 0) ctx.moveTo(px, y); else ctx.lineTo(px, y);
+    }
+  } else {
+    const k0 = Math.max(0, Math.floor(tL) - 1), k1 = Math.min(d.length-1, Math.ceil(tL + snap.W) + 1);
+    for (let k = k0; k <= k1; k++){
+      const x = (k - tL) / spp, y = yOf(Q ? q8(d[k]) : d[k]);
+      if (k === k0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+  if (S.dots && spp < 0.5){
+    ctx.fillStyle = '#ffffff';
+    const r = Math.max(1.5, 2*DPR), k0 = Math.max(0, Math.ceil(tL)), k1 = Math.min(d.length-1, Math.floor(tL + snap.W));
+    for (let k = k0; k <= k1; k++){ const x = (k - tL)/spp, y = yOf(Q ? q8(d[k]) : d[k]); ctx.fillRect(x-r, y-r, 2*r, 2*r); }
+  }
+}
+
+function drawRefs(){
+  const pw = cv.width, ph = cv.height, divH = ph/8, cy = ph/2;
+  for (const r of refs){
+    const ch = S.ch[r.c]; if (!ch.on) continue;
+    ctx.save(); ctx.strokeStyle = r.color; ctx.lineWidth = 1.3*DPR; ctx.setLineDash(r.c ? [6*DPR,5*DPR] : []);
+    ctx.beginPath();
+    const n = r.v.length - 1;
+    for (let i = 0; i <= n; i++){
+      const x = i / n * pw, y = cy - (r.v[i] / ch.vdiv + ch.off) * divH;
+      if (i === 0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.stroke(); ctx.restore();
+  }
+}
+
+function drawXY(){
+  if (!snap) return;
+  const pw = cv.width, ph = cv.height, divW = pw/10, divH = ph/8, cx = pw/2, cy = ph/2;
+  const c1 = S.ch[0], c2 = S.ch[1], g1 = chGain(0), g2 = chGain(1);
+  const d1 = snap.d[0], d2 = snap.d[1];
+  const tL = snap.t0 - snap.pre - snap.start, k0 = Math.max(0, Math.floor(tL)), k1 = Math.min(d1.length-1, Math.ceil(tL + snap.W));
+  const n = k1 - k0, sub = n < 1500 ? 4 : 1;    // upsample short records with sinc for smooth Lissajous
+  ctx.save(); ctx.strokeStyle = '#f5ff6b'; ctx.lineWidth = 1.4*DPR; ctx.shadowColor = '#f5ff6b'; ctx.shadowBlur = 4*DPR;
+  ctx.beginPath();
+  for (let i = 0; i <= n*sub; i++){
+    const u = k0 + i/sub;
+    const a = sub > 1 ? sincAt(d1,u) : d1[k0+i], b = sub > 1 ? sincAt(d2,u) : d2[k0+i];
+    const x = cx + (a*g1/c1.vdiv + c1.off) * divW, y = cy - (b*g2/c2.vdiv + c2.off) * divH;
+    if (i === 0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.stroke(); ctx.restore();
+}
+
+function fmtEng(v, unit, digits = 3){
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  const a = Math.abs(v);
+  if (a < 1e-12) return '0 ' + unit;
+  const P = [[1e6,'M'],[1e3,'k'],[1,''],[1e-3,'m'],[1e-6,'µ'],[1e-9,'n']];
+  for (const [f,p] of P){
+    if (a >= f*0.9995 || f === 1e-9){
+      let s = (v/f).toPrecision(digits);
+      if (s.includes('.') && !s.includes('e')) s = s.replace(/0+$/,'').replace(/\.$/,'');
+      return s + ' ' + p + unit;
+    }
+  }
+  return '0 ' + unit;
+}
+function fmtNum(v, unit, digits = 4){ if (!isFinite(v)) return '—'; return fmtEng(v, unit, digits); }
+
+function drawHUD(){
+  const W = cv.width, H = cv.height, fz = Math.round(12.5 * DPR);
+  ctx.save();
+  ctx.font = `600 ${fz}px ui-monospace,Menlo,Consolas,monospace`;
+  ctx.textBaseline = 'top';
+  let x = 8*DPR;
+  for (let c = 0; c < 2; c++){
+    const ch = S.ch[c]; if (!ch.on) continue;
+    const t = `CH${c+1} ${fmtEng(ch.vdiv, unitOf(c))}/div ${ch.coup.toUpperCase()}${ch.inv?' INV':''}`;
+    const w = ctx.measureText(t).width + 10*DPR;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x, 6*DPR, w, fz + 6*DPR);
+    ctx.fillStyle = CHCOL[c]; ctx.fillText(t, x + 5*DPR, 9*DPR);
+    x += w + 6*DPR;
+  }
+  const sr = ac ? (ac.sampleRate/1000).toFixed(1) + ' kHz' : '—';
+  const bot = `${S.xy ? 'XY' : fmtEng(S.tdiv,'s')+'/div'}   Trig CH${S.trigSrc+1} ${S.trigSlope>0?'↑':'↓'} ${fmtEng(S.trigLevelDiv*S.ch[S.trigSrc].vdiv, unitOf(S.trigSrc))}   ${sr}${S.q8?'   [8-bit]':''}`;
+  ctx.textBaseline = 'bottom';
+  const bw = ctx.measureText(bot).width + 10*DPR;
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(8*DPR, H - fz - 12*DPR, bw, fz + 6*DPR);
+  ctx.fillStyle = '#d8e6df'; ctx.fillText(bot, 13*DPR, H - 9*DPR);
+  // measurements (right top) so they are in the PNG too
+  if (meas){
+    ctx.textAlign = 'right'; ctx.textBaseline = 'top';
+    let y = 6*DPR;
+    for (let c = 0; c < 2; c++){
+      if (!S.ch[c].on) continue; const m = meas.ch[c];
+      const t = `${fmtNum(m.f,'Hz',5)}  ${fmtEng(m.pp,unitOf(c))}pp`;
+      const w = ctx.measureText(t).width + 10*DPR;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(W - w - 8*DPR, y, w, fz + 6*DPR);
+      ctx.fillStyle = CHCOL[c]; ctx.fillText(t, W - 13*DPR, y + 3*DPR);
+      y += fz + 9*DPR;
+    }
+    if (isFinite(meas.phase)){
+      const t = `Δφ ${meas.phase.toFixed(1)}°`;
+      const w = ctx.measureText(t).width + 10*DPR;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(W - w - 8*DPR, y, w, fz + 6*DPR);
+      ctx.fillStyle = '#ffd98a'; ctx.fillText(t, W - 13*DPR, y + 3*DPR);
+    }
+  }
+  ctx.restore();
+  if (!S.xy){
+    // trigger markers
+    const ch = S.ch[S.trigSrc], divH = H/8;
+    const ty = H/2 - (S.trigLevelDiv + ch.off) * divH, tx = S.trigPos * W, s = 7*DPR;
+    ctx.fillStyle = CHCOL[S.trigSrc];
+    ctx.beginPath(); ctx.moveTo(W, ty); ctx.lineTo(W - 1.6*s, ty - s); ctx.lineTo(W - 1.6*s, ty + s); ctx.fill();
+    ctx.fillStyle = '#ff9f43';
+    ctx.beginPath(); ctx.moveTo(tx, 1.6*s); ctx.lineTo(tx - s, 0); ctx.lineTo(tx + s, 0); ctx.fill();
+    // channel zero markers
+    for (let c = 0; c < 2; c++){ if (!S.ch[c].on) continue;
+      const y = H/2 - S.ch[c].off * divH; ctx.fillStyle = CHCOL[c];
+      ctx.beginPath(); ctx.moveTo(0, y - s); ctx.lineTo(1.6*s, y); ctx.lineTo(0, y + s); ctx.fill(); }
+  }
+  if (!ac){
+    ctx.save(); ctx.fillStyle = 'rgba(220,240,230,0.75)'; ctx.textAlign = 'center';
+    ctx.font = `600 ${Math.round(16*DPR)}px -apple-system,"Segoe UI",Tahoma,sans-serif`;
+    ctx.fillText('กด "▶ เชื่อมต่อ" เพื่อเริ่ม', W/2, H/2 - 30*DPR); ctx.restore();
+  }
+}
+
+function draw(){
+  drawGrid();
+  if (S.xy) drawXY();
+  else { drawRefs(); drawChannel(1); drawChannel(0); }
+  drawHUD();
+}
+
+/* ---------------- measurements ---------------- */
+let mbuf = new Float32Array(0);
+function measure(){
+  if (!ac) return;
+  const fs = ac.sampleRate;
+  const M = Math.min(Math.max(Math.round(0.25*fs), Math.round(2*S.tdiv*10*fs)), wpos, RB/2) | 0;
+  if (M < 512) return;
+  if (mbuf.length !== M) mbuf = new Float32Array(M);
+  const out = {ch:[], phase:NaN, dt:NaN};
+  const s0 = wpos - M;
+  for (let c = 0; c < 2; c++){
+    const r = ring[c];
+    let sum = 0, pk = 0;
+    for (let i = 0; i < M; i++){ const v = r[(s0+i) & RM]; mbuf[i] = v; sum += v; const a = Math.abs(v); if (a > pk) pk = a; }
+    const mean = sum / M;
+    let mn = Infinity, mx = -Infinity, ss = 0;
+    for (let i = 0; i < M; i++){ const v = mbuf[i] - mean; mbuf[i] = v; ss += v*v; if (v < mn) mn = v; if (v > mx) mx = v; }
+    const rms = Math.sqrt(ss / M), pp = mx - mn;
+    dcEst[c] = mean; rmsEst[c] = rms;
+    // frequency: interpolated zero crossings with hysteresis, averaged over the whole segment
+    let f = NaN;
+    if (pp > 2e-3){
+      const h = 0.1 * pp; let armed = false, first = -1, last = -1, n = 0;
+      for (let i = 1; i < M; i++){
+        const v = mbuf[i];
+        if (v < -h) armed = true;
+        else if (armed && v >= 0 && mbuf[i-1] < 0){
+          const t = i - 1 + (-mbuf[i-1]) / (v - mbuf[i-1]);
+          if (first < 0) first = t; last = t; n++; armed = false;
+        }
+      }
+      if (n >= 2 && last > first) f = (n - 1) * fs / (last - first);
+      if (!(f >= 0.5 && f <= fs/2)) f = NaN;
+    }
+    const cal = parseFloat(S.ch[c].cal) > 0 ? parseFloat(S.ch[c].cal) : 1;
+    out.ch.push({f, pp: pp*cal, rms: rms*cal, mean: mean*cal, dbfs: pk > 0 ? 20*Math.log10(pk) : -Infinity, clip: pk >= 0.985});
+    // keep AC copy for phase
+    if (c === 0) measure._a = Float32Array.from(mbuf); else measure._b = mbuf;
+  }
+  // phase CH2 relative to CH1 at CH1's frequency (Hann-windowed single-bin DFT)
+  const f1 = out.ch[0].f, okAmp = out.ch[0].pp > 0 && out.ch[1].pp > 0;
+  const fref = isFinite(f1) ? f1 : out.ch[1].f;
+  if (isFinite(fref) && okAmp && out.ch[1].pp / (parseFloat(S.ch[1].cal)>0?parseFloat(S.ch[1].cal):1) > 2e-3 && out.ch[0].pp / (parseFloat(S.ch[0].cal)>0?parseFloat(S.ch[0].cal):1) > 2e-3){
+    const a = measure._a, b = measure._b, w0 = 2*Math.PI*fref/fs;
+    let ar=0, ai=0, br=0, bi=0;
+    const cw = Math.cos(w0), sw = Math.sin(w0); let co = 1, si = 0;
+    for (let i = 0; i < M; i++){
+      const w = 0.5 - 0.5*Math.cos(2*Math.PI*i/(M-1));
+      ar += w*a[i]*co; ai -= w*a[i]*si; br += w*b[i]*co; bi -= w*b[i]*si;
+      const nc = co*cw - si*sw; si = si*cw + co*sw; co = nc;
+    }
+    let ph = (Math.atan2(bi, br) - Math.atan2(ai, ar)) * 180 / Math.PI;
+    if (chGain(0) < 0) ph += 180; if (chGain(1) < 0) ph += 180;
+    ph = ((ph + 180) % 360 + 360) % 360 - 180;
+    out.phase = ph; out.dt = ph / 360 / fref; out.fref = fref;
+  }
+  meas = out;
+  renderMeas();
+}
+function renderMeas(){
+  if (!meas) return;
+  for (let c = 0; c < 2; c++){
+    const m = meas.ch[c], u = unitOf(c), tds = $('m'+(c+1)).children;
+    tds[1].textContent = fmtNum(m.f,'Hz',6);
+    tds[2].textContent = isFinite(m.f) ? fmtEng(1/m.f,'s',5) : '—';
+    tds[3].textContent = fmtEng(m.pp,u,4);
+    tds[4].textContent = fmtEng(m.rms,u,4);
+    tds[5].textContent = fmtEng(m.mean,u,3);
+    tds[6].textContent = isFinite(m.dbfs) ? m.dbfs.toFixed(1) : '-∞';
+    tds[7].innerHTML = m.clip ? '<span style="color:#ff5566;font-weight:700">CLIP!</span>' : '';
+  }
+  $('phase').textContent = isFinite(meas.phase)
+    ? `เฟส CH2 − CH1: ${meas.phase.toFixed(2)}°  (Δt = ${fmtEng(meas.dt,'s',4)}, ที่ ${fmtNum(meas.fref,'Hz',5)})  ${meas.phase > 0 ? '→ CH2 นำหน้า' : meas.phase < 0 ? '→ CH2 ตามหลัง' : ''}`
+    : 'เฟส CH2 − CH1: — (ต้องมีสัญญาณทั้งสองช่อง)';
+}
+
+/* ---------------- auto set ---------------- */
+function autoSet(){
+  if (!meas) return;
+  const pick = (target) => { for (let i = VDIVS.length-1; i >= 0; i--) if (VDIVS[i] >= target) return VDIVS[i]; return VDIVS[0]; };
+  let fBest = NaN, srcBest = S.trigSrc;
+  for (let c = 1; c >= 0; c--){
+    const m = meas.ch[c];
+    if (m.pp > 0) S.ch[c].vdiv = pick(m.pp / 6);
+    S.ch[c].off = 0;
+    if (isFinite(m.f)) { fBest = m.f; srcBest = c; }
+  }
+  if (isFinite(fBest)){ const need = 2.5 / fBest / 10; S.tdiv = TDIVS.find(t => t >= need) || TDIVS[TDIVS.length-1]; }
+  S.trigSrc = srcBest; S.trigLevelDiv = 0; S.trigMode = 'auto';
+  running = true; singleArmed = false;
+  syncUI(); save();
+}
+
+/* ---------------- export ---------------- */
+function exportPNG(){
+  const a = document.createElement('a'); a.download = `scope-${Date.now()}.png`; a.href = cv.toDataURL('image/png'); a.click();
+}
+function exportCSV(){
+  if (!snap) return;
+  const tL = snap.t0 - snap.pre - snap.start, k0 = Math.max(0, Math.ceil(tL)), k1 = Math.min(snap.d[0].length-1, Math.floor(tL + snap.W));
+  const g = [chGain(0), chGain(1)];
+  let s = `# Web Oscilloscope 2CH, fs=${snap.fs} Hz, t=0 at trigger\ntime_s,ch1_${unitOf(0)},ch2_${unitOf(1)}\n`;
+  for (let k = k0; k <= k1; k++){
+    s += `${((k + snap.start - snap.t0)/snap.fs).toExponential(6)},${(snap.d[0][k]*g[0]).toPrecision(7)},${(snap.d[1][k]*g[1]).toPrecision(7)}\n`;
+  }
+  const a = document.createElement('a'); a.download = `scope-${Date.now()}.csv`;
+  a.href = URL.createObjectURL(new Blob([s],{type:'text/csv'})); a.click();
+}
+function addRef(){
+  if (!snap) return;
+  const N = 1000, idx = refs.length;
+  for (let c = 0; c < 2; c++){
+    if (!S.ch[c].on) continue;
+    const v = new Float32Array(N+1);
+    for (let i = 0; i <= N; i++) v[i] = valueAt(c, i/N*cv.width, cv.width);
+    const fr = meas && isFinite(meas.ch[c].f) ? ` ${fmtNum(meas.ch[c].f,'Hz',4)}` : '';
+    refs.push({c, v, color: REFCOL[Math.floor(idx/2 + refs.length/2) % REFCOL.length], label:`REF CH${c+1}${fr}`});
+  }
+  renderRefs();
+}
+function renderRefs(){
+  $('refs').innerHTML = refs.length ? refs.map(r => `<span class="ref" style="background:${r.color}">${r.label}</span>`).join('') : '<span class="note">ยังไม่มีกราฟซ้อน</span>';
+}
+
+/* ---------------- UI wiring ---------------- */
+function buildChCards(){
+  for (let c = 0; c < 2; c++){
+    $('card'+c).innerHTML = `
+      <h3 style="color:${CHCOL[c]}">CH${c+1} <span class="toggle" style="margin-left:auto"><input type="checkbox" id="on${c}">เปิด</span></h3>
+      <div class="row"><label>V/div</label>
+        <button id="vdDn${c}" style="min-height:34px;padding:4px 12px">−</button>
+        <select id="vdiv${c}" class="grow"></select>
+        <button id="vdUp${c}" style="min-height:34px;padding:4px 12px">+</button></div>
+      <div class="row"><label>เลื่อนขึ้นลง</label><input type="range" id="off${c}" min="-4" max="4" step="0.05"><span class="val" id="offV${c}"></span></div>
+      <div class="row"><label>Coupling</label>
+        <span class="seg" id="coup${c}"><button data-v="ac">AC</button><button data-v="dc">DC</button></span>
+        <span class="toggle"><input type="checkbox" id="inv${c}">กลับเฟส</span></div>
+      <div class="row"><label>สอบเทียบ</label><input type="number" id="cal${c}" min="0" step="any" placeholder="V ที่ FS"><span class="note">โวลต์ ที่ full scale (เว้นว่าง = หน่วย FS)</span></div>`;
+  }
+}
+buildChCards();
+
+function fillSelect(sel, arr, fmt){ sel.innerHTML = arr.map((v,i) => `<option value="${i}">${fmt(v)}</option>`).join(''); }
+function nearestIdx(arr, v){ let b = 0; for (let i = 1; i < arr.length; i++) if (Math.abs(Math.log(arr[i]/v)) < Math.abs(Math.log(arr[b]/v))) b = i; return b; }
+function setSeg(id, v){ for (const b of $(id).children) b.classList.toggle('on', b.dataset.v === String(v)); }
+function onSeg(id, fn){ $(id).addEventListener('click', e => { const b = e.target.closest('button'); if (b) { fn(b.dataset.v); syncUI(); save(); } }); }
+
+function syncUI(){
+  $('mode').value = S.mode; $('rate').value = S.rate;
+  $('rowDev1').classList.toggle('hidden', S.mode === 'gen');
+  $('rowDev2').classList.toggle('hidden', S.mode !== 'dual');
+  $('lblDev1').textContent = S.mode === 'dual' ? 'อุปกรณ์ CH1' : 'อุปกรณ์';
+  $('genCard').style.opacity = S.mode === 'gen' ? 1 : 0.55;
+  $('tdiv').value = nearestIdx(TDIVS, S.tdiv);
+  $('tpos').value = S.trigPos; $('tposV').textContent = Math.round(S.trigPos*100) + '%';
+  setSeg('tmode', S.trigMode); setSeg('tsrc', S.trigSrc); setSeg('tslope', S.trigSlope);
+  $('tlev').value = S.trigLevelDiv;
+  $('tlevV').textContent = fmtEng(S.trigLevelDiv * S.ch[S.trigSrc].vdiv, unitOf(S.trigSrc));
+  for (let c = 0; c < 2; c++){
+    const ch = S.ch[c];
+    $('on'+c).checked = ch.on;
+    fillSelect($('vdiv'+c), VDIVS, v => fmtEng(v, unitOf(c)) + '/div');
+    $('vdiv'+c).value = nearestIdx(VDIVS, ch.vdiv);
+    $('off'+c).value = ch.off; $('offV'+c).textContent = ch.off.toFixed(2) + ' div';
+    setSeg('coup'+c, ch.coup); $('inv'+c).checked = ch.inv; $('cal'+c).value = ch.cal;
+  }
+  $('interp').value = S.interp; $('dots').checked = S.dots; $('xy').checked = S.xy; $('q8').checked = S.q8;
+  const g = S.gen;
+  $('gType').value = g.type; $('gF').value = g.f;
+  $('gA1').value = g.a1; $('gA1V').textContent = g.a1.toFixed(2) + ' FS';
+  $('gA2').value = g.a2; $('gA2V').textContent = g.a2.toFixed(2) + ' FS';
+  $('gPh').value = g.ph; $('gPhV').textContent = g.ph + '°';
+  $('gN').value = g.noise; $('gNV').textContent = g.noise.toFixed(3);
+  $('gOut').checked = g.out;
+}
+function updateRunUI(){
+  $('btnRun').textContent = running ? 'STOP' : 'RUN';
+  $('btnRun').classList.toggle('stop', running);
+}
+function updateConnUI(){
+  $('btnConn').textContent = ac ? '■ ตัดการเชื่อมต่อ' : '▶ เชื่อมต่อ';
+  $('btnConn').classList.toggle('on', !!ac);
+}
+
+fillSelect($('tdiv'), TDIVS, v => fmtEng(v,'s') + '/div');
+$('mode').onchange = e => { S.mode = e.target.value; syncUI(); save(); if (ac) startAudio(); };
+$('dev1').onchange = e => { S.dev1 = e.target.value; save(); if (ac) startAudio(); };
+$('dev2').onchange = e => { S.dev2 = e.target.value; save(); if (ac) startAudio(); };
+$('rate').onchange = e => { S.rate = e.target.value; save(); if (ac) startAudio(); };
+$('btnConn').onclick = () => { if (ac) stopAudio(); else startAudio(); };
+$('btnRun').onclick = () => { running = !running; singleArmed = false; updateRunUI(); };
+$('btnSingle').onclick = () => { running = true; singleArmed = true; snap = null; updateRunUI(); };
+$('btnAuto').onclick = autoSet;
+$('tdiv').onchange = e => { S.tdiv = TDIVS[+e.target.value]; save(); };
+$('tdDn').onclick = () => { const i = nearestIdx(TDIVS,S.tdiv); S.tdiv = TDIVS[Math.max(0,i-1)]; syncUI(); save(); };
+$('tdUp').onclick = () => { const i = nearestIdx(TDIVS,S.tdiv); S.tdiv = TDIVS[Math.min(TDIVS.length-1,i+1)]; syncUI(); save(); };
+$('tpos').oninput = e => { S.trigPos = +e.target.value; syncUI(); save(); };
+$('tlev').oninput = e => { S.trigLevelDiv = +e.target.value; syncUI(); save(); };
+$('tlev').ondblclick = () => { S.trigLevelDiv = 0; syncUI(); save(); };
+onSeg('tmode', v => S.trigMode = v);
+onSeg('tsrc', v => S.trigSrc = +v);
+onSeg('tslope', v => S.trigSlope = +v);
+for (let c = 0; c < 2; c++){
+  $('on'+c).onchange = e => { S.ch[c].on = e.target.checked; save(); };
+  $('vdiv'+c).onchange = e => { S.ch[c].vdiv = VDIVS[+e.target.value]; syncUI(); save(); };
+  $('vdDn'+c).onclick = () => { const i = nearestIdx(VDIVS,S.ch[c].vdiv); S.ch[c].vdiv = VDIVS[Math.min(VDIVS.length-1,i+1)]; syncUI(); save(); };
+  $('vdUp'+c).onclick = () => { const i = nearestIdx(VDIVS,S.ch[c].vdiv); S.ch[c].vdiv = VDIVS[Math.max(0,i-1)]; syncUI(); save(); };
+  $('off'+c).oninput = e => { S.ch[c].off = +e.target.value; syncUI(); save(); };
+  $('off'+c).ondblclick = () => { S.ch[c].off = 0; syncUI(); save(); };
+  onSeg('coup'+c, v => S.ch[c].coup = v);
+  $('inv'+c).onchange = e => { S.ch[c].inv = e.target.checked; save(); };
+  $('cal'+c).onchange = e => { S.ch[c].cal = e.target.value; syncUI(); save(); renderMeas(); };
+}
+$('interp').onchange = e => { S.interp = e.target.value; save(); };
+$('dots').onchange = e => { S.dots = e.target.checked; save(); };
+$('xy').onchange = e => { S.xy = e.target.checked; save(); };
+$('q8').onchange = e => { S.q8 = e.target.checked; save(); };
+const genSet = (k, f) => e => { S.gen[k] = f(e.target); syncUI(); save(); applyGen(); };
+$('gType').onchange = genSet('type', t => t.value);
+$('gF').onchange = genSet('f', t => Math.min(20000, Math.max(1, +t.value || 1000)));
+$('gA1').oninput = genSet('a1', t => +t.value);
+$('gA2').oninput = genSet('a2', t => +t.value);
+$('gPh').oninput = genSet('ph', t => +t.value);
+$('gN').oninput = genSet('noise', t => +t.value);
+$('gOut').onchange = genSet('out', t => t.checked);
+$('btnRef').onclick = addRef;
+$('btnRefClr').onclick = () => { refs = []; renderRefs(); };
+$('btnPng').onclick = exportPNG;
+$('btnCsv').onclick = exportCSV;
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.code === 'Space'){ e.preventDefault(); $('btnRun').click(); }
+});
+
+/* ---------------- status chips ---------------- */
+function updateStatus(){
+  const now = performance.now();
+  if (now - rxT > 1000){ rxRate = rxCount * 1000 / (now - rxT); rxCount = 0; rxT = now; }
+  const st = $('chipState'), cr = $('chipRate'), cc = $('chipCh'), ct = $('chipTrig');
+  if (!ac){ st.textContent = 'ยังไม่เชื่อมต่อ'; st.className = 'chip'; cr.textContent = '— kHz'; cc.textContent = '— ch'; ct.textContent = '—'; $('inInfo').textContent = ''; $('monoWarn').classList.add('hidden'); return; }
+  const live = rxRate > 0.5 * ac.sampleRate;
+  st.textContent = ac.state !== 'running' ? 'ถูกพักเสียง (แตะจอ)' : live ? (S.mode === 'gen' ? 'สัญญาณทดสอบ' : 'กำลังรับสัญญาณ') : 'รอข้อมูล...';
+  st.className = 'chip ' + (live && ac.state === 'running' ? 'ok' : 'warn');
+  cr.textContent = (ac.sampleRate/1000).toFixed(1) + ' kHz';
+  const nch = S.mode === 'dual' ? 2 : S.mode === 'gen' ? 2 : inChannels;
+  cc.textContent = (nch || '—') + ' ch'; cc.className = 'chip ' + (nch >= 2 ? 'ok' : nch === 1 ? 'bad' : '');
+  ct.textContent = running ? trigState : 'STOP'; ct.className = 'chip ' + (trigState === "TRIG'D" && running ? 'ok' : 'warn');
+  const info = trackInfo.map((t,i) => `<b>${S.mode==='dual' ? 'CH'+(i+1)+': ' : ''}${(t.label||'ไมค์').replace(/</g,'&lt;')}</b> — ${t.ch ? t.ch+' ช่อง' : 'ไม่ทราบจำนวนช่อง'}${t.sr ? ', '+t.sr+' Hz' : ''}`).join('<br>');
+  $('inInfo').innerHTML = info;
+  const mw = $('monoWarn');
+  if (S.mode === 'stereo' && inChannels === 1){
+    mw.innerHTML = '⚠ อุปกรณ์นี้ส่งเสียงมาแค่ <b>1 ช่อง (โมโน)</b> — CH2 จะเป็นเส้นแบน. ต้องใช้อุปกรณ์ที่มีอินพุตสเตอริโอ/2 ช่องจริง (เช่น USB audio interface 2 อินพุต หรือการ์ดเสียง USB ที่มี Line-in สเตอริโอ) หรือบนคอมพิวเตอร์ เลือกโหมด "ไมค์ 2 ตัวแยกกัน"';
+    mw.classList.remove('hidden');
+  } else if (S.mode === 'dual' && S.dev1 === S.dev2){
+    mw.innerHTML = '⚠ CH1 และ CH2 เลือกอุปกรณ์เดียวกันอยู่ — เลือกอุปกรณ์ CH2 เป็นอีกตัว';
+    mw.classList.remove('hidden');
+  } else if (S.mode === 'dual'){
+    mw.innerHTML = 'ℹ โหมดไมค์ 2 ตัว: นาฬิกาของ 2 อุปกรณ์ไม่ซิงก์กัน ค่าเฟส CH2−CH1 อาจเลื่อนไปเรื่อยๆ ถ้าต้องวัดเฟส ให้ใช้อุปกรณ์เดียวที่มี 2 อินพุต (iPad ใช้โหมดนี้ไม่ได้)';
+    mw.classList.remove('hidden');
+  } else mw.classList.add('hidden');
+}
+// iOS may suspend audio after interruptions: resume on any touch
+document.addEventListener('pointerdown', () => { if (ac && ac.state !== 'running') ac.resume(); });
+
+/* ---------------- main loop ---------------- */
+let lastMeasT = 0, lastStatT = 0;
+function loop(t){
+  acquire();
+  if (t - lastMeasT > 200){ lastMeasT = t; measure(); }
+  if (t - lastStatT > 250){ lastStatT = t; updateStatus(); }
+  draw();
+  requestAnimationFrame(loop);
+}
+syncUI(); updateRunUI(); updateConnUI(); renderRefs(); resize();
+requestAnimationFrame(loop);
+if (qs.get('autostart')) startAudio();
+
+// for automated testing
+window.__scope = { get meas(){ return meas; }, get fs(){ return ac && ac.sampleRate; }, get inChannels(){ return inChannels; }, get trig(){ return trigState; }, S };
+</script>
+</body>
+</html>

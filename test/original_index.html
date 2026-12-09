@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pro Web Oscilloscope (2-CH + Metering)</title>
+    <style>
+        :root {
+            --bg-color: #121212;
+            --panel-color: #1e1e1e;
+            --text-color: #e0e0e0;
+            --ch1-color: #00ff66;
+            --ch2-color: #00ccff;
+        }
+        body {
+            margin: 0;
+            padding: 10px;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            box-sizing: border-box;
+        }
+        h2 {
+            margin: 5px 0 10px 0;
+            font-size: 1.2rem;
+            color: #fff;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        .screen-container {
+            position: relative;
+            width: 100%;
+            max-width: 600px;
+            aspect-ratio: 4/3;
+            background-color: #001100;
+            border: 3px solid #444;
+            border-radius: 10px;
+            box-shadow: inset 0 0 20px rgba(0, 255, 0, 0.15), 0 5px 15px rgba(0,0,0,0.5);
+            overflow: hidden;
+        }
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+        .axis-label {
+            position: absolute;
+            font-size: 0.7rem;
+            color: rgba(255, 255, 255, 0.4);
+            pointer-events: none;
+        }
+        .y-label { top: 5px; left: 8px; }
+        .x-label { bottom: 5px; right: 8px; }
+
+        .controls {
+            width: 100%;
+            max-width: 600px;
+            background-color: var(--panel-color);
+            border-radius: 10px;
+            padding: 15px;
+            margin-top: 15px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        .btn-group {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        button {
+            flex: 1;
+            min-width: 90px;
+            padding: 10px;
+            border: none;
+            border-radius: 6px;
+            font-size: 0.85rem;
+            font-weight: bold;
+            cursor: pointer;
+            transition: 0.2s;
+            color: #fff;
+        }
+        #btnStart { background-color: #28a745; }
+        #btnStart.active { background-color: #dc3545; }
+        #btnCapture { background-color: #007bff; }
+        #btnClear { background-color: #6c757d; }
+        #btnExport { background-color: #17a2b8; }
+        
+        .ch-toggle {
+            display: flex;
+            gap: 10px;
+            background: #111;
+            padding: 8px;
+            border-radius: 6px;
+        }
+        .ch-btn {
+            flex: 1;
+            padding: 8px;
+            border: 2px solid transparent;
+            border-radius: 4px;
+            background: #222;
+            color: #888;
+            font-weight: bold;
+            text-align: center;
+            cursor: pointer;
+            user-select: none;
+            font-size: 0.85rem;
+        }
+        .ch-btn.ch1.on { border-color: var(--ch1-color); color: var(--ch1-color); background: rgba(0, 255, 102, 0.1); }
+        .ch-btn.ch2.on { border-color: var(--ch2-color); color: var(--ch2-color); background: rgba(0, 204, 255, 0.1); }
+
+        button:active { transform: scale(0.98); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .sliders {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .slider-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 0.85rem;
+        }
+        .slider-row input {
+            width: 60%;
+            accent-color: var(--ch1-color);
+        }
+
+        .traces-list {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            margin-top: 5px;
+        }
+        .trace-badge {
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 0.7rem;
+            color: #000;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <h2>Pro Web Oscilloscope</h2>
+
+    <div class="screen-container">
+        <canvas id="oscCanvas" width="800" height="600"></canvas>
+        <div class="axis-label y-label">Amplitude</div>
+        <div class="axis-label x-label">Time</div>
+    </div>
+
+    <div class="controls">
+        <div class="ch-toggle">
+            <div id="toggleCh1" class="ch-btn ch1 on">CH 1 (ซ้าย): เปิด</div>
+            <div id="toggleCh2" class="ch-btn ch2 on">CH 2 (ขวา): เปิด</div>
+        </div>
+
+        <div class="btn-group">
+            <button id="btnStart">เปิดไมโครโฟน</button>
+            <button id="btnCapture" disabled>บันทึกกราฟซ้อน (+)</button>
+        </div>
+        <div class="btn-group">
+            <button id="btnClear" disabled>ล้างกราฟที่ซ้อน</button>
+            <button id="btnExport">บันทึกรูปภาพ</button>
+        </div>
+
+        <div class="sliders">
+            <div class="slider-row">
+                <label for="gain">ขยายความดัง (Y-Gain):</label>
+                <input type="range" id="gain" min="0.5" max="5" step="0.1" value="1.5">
+            </div>
+            <div class="slider-row">
+                <label for="timeScale">ขยายเวลา (X-Zoom):</label>
+                <input type="range" id="timeScale" min="1" max="5" step="1" value="2">
+            </div>
+        </div>
+
+        <div>
+            <div style="font-size: 0.8rem; margin-bottom: 3px;">กราฟที่บันทึกซ้อนอยู่:</div>
+            <div class="traces-list" id="tracesList">
+                <span style="color: #666; font-size: 0.75rem;">ยังไม่มีกราฟที่บันทึก</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('oscCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        const btnStart = document.getElementById('btnStart');
+        const btnCapture = document.getElementById('btnCapture');
+        const btnClear = document.getElementById('btnClear');
+        const btnExport = document.getElementById('btnExport');
+        const gainSlider = document.getElementById('gain');
+        const timeSlider = document.getElementById('timeScale');
+        const tracesList = document.getElementById('tracesList');
+        const toggleCh1 = document.getElementById('toggleCh1');
+        const toggleCh2 = document.getElementById('toggleCh2');
+
+        let audioCtx;
+        let analyser1, analyser2;
+        let splitter;
+        let microphone;
+        let dataArray1, dataArray2;
+        let bufferLength;
+        let isRunning = false;
+        let animationId;
+
+        let showCh1 = true;
+        let showCh2 = true;
+
+        let savedTraces = [];
+        let currentLiveTrace1 = [];
+        let currentLiveTrace2 = [];
+        
+        // ตัวแปรเก็บค่าที่วัดได้ล่าสุด
+        let metrics1 = { freq: 0, db: -Infinity, peak: 0 };
+        let metrics2 = { freq: 0, db: -Infinity, peak: 0 };
+
+        const traceColors = ['#ff3366', '#ffcc00', '#cc33ff', '#ff9933', '#ffffff', '#ff66b2'];
+
+        toggleCh1.addEventListener('click', () => {
+            showCh1 = !showCh1;
+            toggleCh1.classList.toggle('on', showCh1);
+            toggleCh1.textContent = `CH 1 (ซ้าย): ${showCh1 ? 'เปิด' : 'ปิด'}`;
+            if (!isRunning) redrawStatic();
+        });
+
+        toggleCh2.addEventListener('click', () => {
+            showCh2 = !showCh2;
+            toggleCh2.classList.toggle('on', showCh2);
+            toggleCh2.textContent = `CH 2 (ขวา): ${showCh2 ? 'เปิด' : 'ปิด'}`;
+            if (!isRunning) redrawStatic();
+        });
+
+        // ฟังก์ชันคำนวณความถี่ (Hz) และความดัง (dBFS, Peak%)
+        function calculateMetrics(dataArray, sampleRate) {
+            let sumSquares = 0;
+            let maxPeak = 0;
+            
+            for (let i = 0; i < dataArray.length; i++) {
+                let norm = (dataArray[i] - 128) / 128.0; // แปลงเป็น -1.0 ถึง 1.0
+                sumSquares += norm * norm;
+                if (Math.abs(norm) > maxPeak) maxPeak = Math.abs(norm);
+            }
+            
+            let rms = Math.sqrt(sumSquares / dataArray.length);
+            let db = rms > 0.001 ? 20 * Math.log10(rms) : -Infinity;
+            let peakPercent = Math.min(100, Math.round(maxPeak * 100));
+
+            // คำนวณความถี่ด้วยวิธี Zero-crossing (พร้อม Hysteresis ป้องกันสัญญาณรบกวน)
+            let crossings = [];
+            let isPositive = false;
+            const threshold = 132; // ต้องเกิน 132 ถึงนับเป็นบวก (กัน Noise ช่วงเงียบ)
+            
+            if (maxPeak > 0.03) { // คำนวณความถี่เฉพาะเมื่อมีเสียงดังพอประมาณ
+                for (let i = 1; i < dataArray.length; i++) {
+                    if (!isPositive && dataArray[i] >= threshold) {
+                        isPositive = true;
+                        // หาจุดตัดแบบละเอียด (Linear Interpolation)
+                        let frac = (threshold - dataArray[i-1]) / (dataArray[i] - dataArray[i-1]);
+                        crossings.push(i - 1 + frac);
+                    } else if (isPositive && dataArray[i] < 124) {
+                        isPositive = false;
+                    }
+                }
+            }
+
+            let freq = 0;
+            if (crossings.length > 1) {
+                let totalDistance = crossings[crossings.length - 1] - crossings[0];
+                let avgPeriod = totalDistance / (crossings.length - 1);
+                freq = sampleRate / avgPeriod;
+            }
+
+            // กรองค่าความถี่ที่ผิดปกติออกไป (ช่วงเสียงที่ได้ยิน 20Hz - 20kHz)
+            if (freq < 20 || freq > 20000) freq = 0;
+
+            return { freq: Math.round(freq), db: db, peak: peakPercent };
+        }
+
+        function drawGrid() {
+            ctx.fillStyle = '#001100';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'rgba(0, 255, 50, 0.15)';
+
+            const stepX = canvas.width / 10;
+            const stepY = canvas.height / 8;
+
+            for (let x = 0; x <= canvas.width; x += stepX) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+            }
+            for (let y = 0; y <= canvas.height; y += stepY) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+            }
+
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = 'rgba(0, 255, 50, 0.35)';
+            ctx.beginPath(); ctx.moveTo(0, canvas.height / 2); ctx.lineTo(canvas.width, canvas.height / 2); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(canvas.width / 2, 0); ctx.lineTo(canvas.width / 2, canvas.height); ctx.stroke();
+        }
+
+        // วาดค่าความถี่และความดังลงบนมุมขวาบนของจอ Canvas
+        function drawMetricsOverlay() {
+            ctx.save();
+            ctx.font = 'bold 16px "Courier New", Courier, monospace';
+            ctx.textAlign = 'right';
+
+            let yPos = 25;
+
+            if (showCh1) {
+                // พื้นหลังโปร่งแสงให้อ่านง่าย
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+                ctx.fillRect(canvas.width - 360, yPos - 18, 350, 24);
+
+                ctx.fillStyle = '#00ff66';
+                let freqStr = metrics1.freq > 0 ? `${metrics1.freq} Hz` : '--- Hz';
+                let dbStr = metrics1.db > -100 ? `${metrics1.db.toFixed(1)} dB` : '-∞ dB';
+                ctx.fillText(`CH1: ${freqStr.padStart(8, ' ')} | ${dbStr.padStart(8, ' ')} (${metrics1.peak}%)`, canvas.width - 15, yPos);
+                yPos += 28;
+            }
+
+            if (showCh2) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+                ctx.fillRect(canvas.width - 360, yPos - 18, 350, 24);
+
+                ctx.fillStyle = '#00ccff';
+                let freqStr = metrics2.freq > 0 ? `${metrics2.freq} Hz` : '--- Hz';
+                let dbStr = metrics2.db > -100 ? `${metrics2.db.toFixed(1)} dB` : '-∞ dB';
+                ctx.fillText(`CH2: ${freqStr.padStart(8, ' ')} | ${dbStr.padStart(8, ' ')} (${metrics2.peak}%)`, canvas.width - 15, yPos);
+            }
+            ctx.restore();
+        }
+
+        function drawWave(data, color, lineWidth = 2, isDashed = false) {
+            if (!data || data.length === 0) return;
+
+            ctx.lineWidth = lineWidth;
+            ctx.strokeStyle = color;
+            ctx.setLineDash(isDashed ? [6, 6] : []);
+            ctx.beginPath();
+
+            const sliceWidth = canvas.width / (data.length - 1);
+            let x = 0;
+
+            for (let i = 0; i < data.length; i++) {
+                const y = data[i];
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+                x += sliceWidth;
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+
+        function findTriggerIndex(data) {
+            for (let i = 1; i < data.length / 2; i++) {
+                if (data[i - 1] < 128 && data[i] >= 128) return i;
+            }
+            return 0;
+        }
+
+        function processChannelData(dataArray, triggerIndex, pointsToDraw, gain) {
+            let trace = [];
+            for (let i = 0; i < pointsToDraw; i++) {
+                let dataIndex = triggerIndex + i;
+                if (dataIndex >= bufferLength) dataIndex = bufferLength - 1;
+                let v = (dataArray[dataIndex] - 128) * gain; 
+                let y = (canvas.height / 2) - (v * (canvas.height / 256));
+                trace.push(y);
+            }
+            return trace;
+        }
+
+        function redrawStatic() {
+            drawGrid();
+            savedTraces.forEach(trace => {
+                if (trace.ch === 1 && showCh1) drawWave(trace.data, trace.color, 2, false);
+                if (trace.ch === 2 && showCh2) drawWave(trace.data, trace.color, 2, true);
+            });
+            if (showCh1) drawWave(currentLiveTrace1, '#00ff66', 3);
+            if (showCh2) drawWave(currentLiveTrace2, '#00ccff', 3);
+            
+            drawMetricsOverlay();
+        }
+
+        let frameCount = 0;
+        function animate() {
+            if (!isRunning) return;
+            animationId = requestAnimationFrame(animate);
+
+            analyser1.getByteTimeDomainData(dataArray1);
+            analyser2.getByteTimeDomainData(dataArray2);
+
+            // อัปเดตตัวเลขความถี่และความดังทุกๆ 3 เฟรม เพื่อไม่ให้ตัวเลขวิ่งเร็วเกินจนอ่านไม่ทัน
+            if (frameCount % 3 === 0 && audioCtx) {
+                if (showCh1) metrics1 = calculateMetrics(dataArray1, audioCtx.sampleRate);
+                if (showCh2) metrics2 = calculateMetrics(dataArray2, audioCtx.sampleRate);
+            }
+            frameCount++;
+
+            const gain = parseFloat(gainSlider.value);
+            const zoom = parseInt(timeSlider.value);
+            const pointsToDraw = Math.floor((bufferLength / 2) / zoom);
+
+            const triggerSource = showCh1 ? dataArray1 : dataArray2;
+            const triggerIndex = findTriggerIndex(triggerSource);
+
+            currentLiveTrace1 = processChannelData(dataArray1, triggerIndex, pointsToDraw, gain);
+            currentLiveTrace2 = processChannelData(dataArray2, triggerIndex, pointsToDraw, gain);
+
+            redrawStatic();
+        }
+
+        btnStart.addEventListener('click', async () => {
+            if (isRunning) {
+                isRunning = false;
+                cancelAnimationFrame(animationId);
+                if (microphone) microphone.disconnect();
+                if (audioCtx) audioCtx.close();
+                
+                btnStart.textContent = 'เปิดไมโครโฟน';
+                btnStart.classList.remove('active');
+                btnCapture.disabled = true;
+            } else {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ 
+                        audio: { 
+                            channelCount: { ideal: 2 },
+                            echoCancellation: false,
+                            autoGainControl: false,
+                            noiseSuppression: false
+                        } 
+                    });
+                    
+                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                    microphone = audioCtx.createMediaStreamSource(stream);
+                    splitter = audioCtx.createChannelSplitter(2);
+                    
+                    analyser1 = audioCtx.createAnalyser();
+                    analyser2 = audioCtx.createAnalyser();
+                    analyser1.fftSize = 4096; // เพิ่มความละเอียดเพื่อวัดความถี่ต่ำได้ดีขึ้น
+                    analyser2.fftSize = 4096;
+
+                    microphone.connect(splitter);
+                    splitter.connect(analyser1, 0);
+                    splitter.connect(analyser2, 1);
+                    
+                    bufferLength = analyser1.frequencyBinCount;
+                    dataArray1 = new Uint8Array(bufferLength);
+                    dataArray2 = new Uint8Array(bufferLength);
+                    
+                    isRunning = true;
+                    btnStart.textContent = 'หยุด (Freeze)';
+                    btnStart.classList.add('active');
+                    btnCapture.disabled = false;
+                    
+                    animate();
+                } catch (err) {
+                    alert('ไม่สามารถเข้าถึงไมโครโฟนได้: ' + err.message);
+                }
+            }
+        });
+
+        btnCapture.addEventListener('click', () => {
+            const color = traceColors[savedTraces.length % traceColors.length];
+            const captureGroup = Math.floor(savedTraces.length / 2) + 1;
+
+            if (showCh1 && currentLiveTrace1.length > 0) {
+                savedTraces.push({ 
+                    id: `CH1 #${captureGroup} (${metrics1.freq}Hz)`, 
+                    ch: 1, 
+                    data: [...currentLiveTrace1], 
+                    color: color 
+                });
+            }
+            if (showCh2 && currentLiveTrace2.length > 0) {
+                savedTraces.push({ 
+                    id: `CH2 #${captureGroup} (${metrics2.freq}Hz)`, 
+                    ch: 2, 
+                    data: [...currentLiveTrace2], 
+                    color: color 
+                });
+            }
+
+            updateTracesUI();
+            btnClear.disabled = false;
+        });
+
+        btnClear.addEventListener('click', () => {
+            savedTraces = [];
+            updateTracesUI();
+            btnClear.disabled = true;
+            if (!isRunning) redrawStatic();
+        });
+
+        function updateTracesUI() {
+            if (savedTraces.length === 0) {
+                tracesList.innerHTML = '<span style="color: #666; font-size: 0.75rem;">ยังไม่มีกราฟที่บันทึก</span>';
+                return;
+            }
+            tracesList.innerHTML = '';
+            savedTraces.forEach(trace => {
+                const badge = document.createElement('div');
+                badge.className = 'trace-badge';
+                badge.style.backgroundColor = trace.color;
+                if (trace.ch === 2) badge.style.border = '2px dashed #000';
+                badge.textContent = trace.id;
+                tracesList.appendChild(badge);
+            });
+        }
+
+        btnExport.addEventListener('click', () => {
+            const dataURL = canvas.toDataURL('image/png');
+            const link = document.createElement('a');
+            link.download = `oscilloscope-pro-${new Date().getTime()}.png`;
+            link.href = dataURL;
+            link.click();
+        });
+
+        drawGrid();
+        drawMetricsOverlay();
+    </script>
+</body>
+</html>
